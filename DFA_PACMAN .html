@@ -1,0 +1,985 @@
+<h2 class="sr-only">DFA Pac-Man — collect symbols in DFA order, avoid professor ghosts</h2>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     STYLES
+     All layout and animation. Game canvas sits inside #cw.
+     ═══════════════════════════════════════════════════════════════ -->
+<style>
+*{box-sizing:border-box}
+#g{display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px 0;font-family:var(--font-sans);user-select:none}
+#hud{width:460px;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--color-text-secondary)}
+#mb{background:transparent;border:0.5px solid var(--color-border-secondary);border-radius:6px;padding:2px 9px;font-size:12px;cursor:pointer;color:var(--color-text-secondary)}
+#fw{width:460px;background:var(--color-background-secondary);border:0.5px solid var(--color-border-tertiary);border-radius:8px;padding:7px 11px}
+#ft{font-size:11px;color:var(--color-text-tertiary);margin-bottom:5px}
+#fc{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
+.fc{min-width:28px;height:28px;padding:0 8px;border-radius:6px;border:0.5px solid var(--color-border-secondary);display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:500;background:var(--color-background-primary);color:var(--color-text-primary)}
+.fc.done{background:#EAF3DE;border-color:#639922;color:#3B6D11}
+.fc.active{background:#FAEEDA;border-color:#BA7517;color:#854F0B;box-shadow:0 0 0 2px #EF9F2740}
+.fc.rej{background:#FCEBEB;border-color:#E24B4A;color:#A32D2D;animation:sh .3s}
+@keyframes sh{0%,100%{transform:none}30%{transform:translateX(-3px)}70%{transform:translateX(3px)}}
+#dfar{width:460px;display:flex;align-items:center;flex-wrap:wrap;gap:2px;min-height:28px;font-size:11px;color:var(--color-text-secondary)}
+.dn{display:inline-flex;align-items:center;justify-content:center;width:25px;height:25px;border-radius:50%;border:1.5px solid var(--color-border-secondary);font-size:9px;font-weight:500;background:var(--color-background-primary);color:var(--color-text-secondary);flex-shrink:0}
+.dn.cur{background:#E6F1FB;border-color:#378ADD;color:#185FA5}
+.dn.acc{border-color:#3B6D11;border-width:2.5px}
+.da{font-size:10px;color:var(--color-text-tertiary);flex-shrink:0}
+#cw{position:relative;width:460px;height:460px}
+canvas{display:block}
+#ol{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:flex-start;background:rgba(2,6,16,.92);border-radius:4px;gap:8px;padding:18px 22px;overflow-y:auto}
+#ol h3{font-size:19px;font-weight:500;color:#fff;margin:0;text-align:center}
+#ol p{font-size:12px;color:rgba(255,255,255,.65);max-width:300px;margin:0;line-height:1.65;text-align:center}
+.btn{background:#fff;color:#111;border:none;padding:8px 28px;border-radius:20px;font-size:14px;font-weight:500;cursor:pointer;margin-top:2px;flex-shrink:0}
+.btn:hover{background:#e5e5e5}
+#pv{display:flex;align-items:center;gap:2px;flex-wrap:wrap;justify-content:center;background:rgba(255,255,255,.06);padding:7px 10px;border-radius:8px;width:100%;min-height:40px}
+#pv .dn{border-color:rgba(255,255,255,.25);color:rgba(255,255,255,.75);background:rgba(255,255,255,.07);font-size:8px}
+#pv .dn.acc{border-color:#5DCAA5;border-width:2px}
+#pv .da{color:rgba(255,255,255,.3);font-size:9px}
+#hs{width:100%;background:rgba(255,255,255,.05);border-radius:8px;padding:7px 11px;display:none}
+#hs .hl{font-size:11px;color:rgba(255,255,255,.38);margin-bottom:4px;font-weight:500}
+.hr{display:flex;padding:2px 0;font-size:11px;color:rgba(255,255,255,.7);border-bottom:0.5px solid rgba(255,255,255,.06)}
+.hr:last-child{border:none}
+.hr .i{color:rgba(255,255,255,.28);width:20px}.hr .s{flex:1}.hr .l{width:38px;text-align:center;color:rgba(255,255,255,.45)}.hr .d{width:70px;text-align:right;color:rgba(255,255,255,.28);font-size:10px}
+#dd{display:grid;grid-template-columns:repeat(3,40px);gap:4px;margin-top:2px}
+.db{width:40px;height:40px;border-radius:8px;border:0.5px solid var(--color-border-secondary);background:var(--color-background-secondary);font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--color-text-secondary);touch-action:manipulation}
+.db:active{transform:scale(.85);background:var(--color-background-primary)}
+.sp{border:none!important;background:transparent!important;cursor:default!important}
+#tip{font-size:11px;color:var(--color-text-tertiary);text-align:center}
+</style>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     HTML LAYOUT
+     ═══════════════════════════════════════════════════════════════ -->
+<div id="g">
+  <!-- Top HUD: level counter, score, lives, mute button -->
+  <div id="hud">
+    <span>Lv <b id="lv">1</b><span style="opacity:.4">/8</span></span>
+    <span id="sc">Score: 0</span>
+    <span id="li">&#9823; &#9823; &#9823;</span>
+    <button id="mb" onclick="toggleMute()">&#9834;</button>
+  </div>
+
+  <!-- Formula bar: shows symbols to collect in order -->
+  <div id="fw"><div id="ft">Collect in order:</div><div id="fc"></div></div>
+
+  <!-- DFA state diagram strip (q0 → q1 → q2 etc.) -->
+  <div id="dfar"><span style="opacity:.5;flex-shrink:0;margin-right:2px">DFA:</span><span id="dn"></span></div>
+
+  <!-- Game canvas + overlay (intro/gameover/levelup screen) -->
+  <div id="cw">
+    <canvas id="cv" width="460" height="460"></canvas>
+    <div id="ol">
+      <h3 id="ot">DFA Pac-Man</h3>
+      <p id="om">Collect DFA symbols in order!</p>
+      <div id="pv"></div>  <!-- DFA preview shown on overlay -->
+      <div id="hs"><div class="hl">High scores</div><div id="hsr"></div></div>
+      <button class="btn" id="ob">Start</button>
+    </div>
+  </div>
+
+  <!-- On-screen D-pad for mobile -->
+  <div id="dd">
+    <div class="db sp"></div>
+    <div class="db" onclick="qd(0,-1)" ontouchstart="te(event,0,-1)">&#9650;</div>
+    <div class="db sp"></div>
+    <div class="db" onclick="qd(-1,0)" ontouchstart="te(event,-1,0)">&#9664;</div>
+    <div class="db sp"></div>
+    <div class="db" onclick="qd(1,0)" ontouchstart="te(event,1,0)">&#9654;</div>
+    <div class="db sp"></div>
+    <div class="db" onclick="qd(0,1)" ontouchstart="te(event,0,1)">&#9660;</div>
+    <div class="db sp"></div>
+  </div>
+  <div id="tip">Arrow keys / WASD &bull; &#949; pellets freeze professors &bull; &#9834; toggles sound</div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     JAVASCRIPT
+     ═══════════════════════════════════════════════════════════════ -->
+<script>
+
+// ─── TILE & GRID CONSTANTS ────────────────────────────────────────
+// T = tile size in pixels. The whole maze is C columns × R rows.
+// Change T to scale the entire maze (e.g. T=18 for a smaller board).
+const T = 22;   // pixels per tile
+const C = 21;   // columns
+const R = 21;   // rows
+
+const cv = document.getElementById('cv');
+const cx = cv.getContext('2d');
+
+
+// ─── MAZE BLUEPRINT ───────────────────────────────────────────────
+// 1 = wall  |  0 = open path (dot drawn if no symbol)
+// 2 = open path with no dot (ghost house / tunnels)
+// 3 = power pellet (ε symbol — freezes professors)
+// 4 = ghost house interior (professors start here, player can't enter)
+const MB = [
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+  [1,0,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1,0,1],
+  [1,3,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1,3,1],
+  [1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1],
+  [1,0,0,0,0,1,1,0,1,1,2,1,1,0,1,1,0,0,0,0,1],
+  [1,1,1,1,0,1,1,0,1,2,2,2,1,0,1,1,0,1,1,1,1],
+  [1,1,1,1,0,1,1,0,2,2,4,2,2,0,1,1,0,1,1,1,1],
+  [2,2,2,2,0,0,0,0,2,2,2,2,2,0,0,0,0,2,2,2,2],
+  [1,1,1,1,0,1,1,0,2,2,2,2,2,0,1,1,0,1,1,1,1],
+  [1,1,1,1,0,1,1,0,1,1,1,1,1,0,1,1,0,1,1,1,1],
+  [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+  [1,0,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1,0,1],
+  [1,3,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,3,1],
+  [1,1,1,1,0,1,0,1,1,1,1,1,1,1,0,1,0,1,1,1,1],
+  [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+  [1,0,1,1,1,1,0,1,1,0,1,0,1,1,0,1,1,1,1,0,1],
+  [1,0,0,0,0,0,0,1,0,0,2,0,0,1,0,0,0,0,0,0,1],
+  [1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1],
+  [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+];
+
+
+// ─── LEVEL DEFINITIONS ────────────────────────────────────────────
+// Each level teaches a different DFA input string.
+//
+//   title   : display name
+//   formula : ordered array of symbols the player must collect
+//   states  : state labels shown in the DFA strip
+//   accept  : index(es) of accept states
+//   trans   : transition table — { f: fromState, s: symbol, t: toState }
+//   desc    : shown on the level intro overlay
+//   counts  : how many of each symbol tile to scatter in the maze
+//   ng      : number of ghost professors to spawn  (1–3)
+//   gs      : ghost speed  ← ★ CHANGE THIS to make ghosts faster/slower
+//             0.04 = crawling | 0.06 = gentle | 0.09 = challenging | 0.12 = nightmare
+//
+const q = ['q₀','q₁','q₂','q₃','q₄','q₅','q₆','q₇'];
+const LVS = [
+  {
+    title: 'accept "ab"',
+    formula: ['a','b'],
+    states: [q[0],q[1],q[2]],
+    accept: [2],
+    trans: [{f:0,s:'a',t:1},{f:1,s:'b',t:2}],
+    desc: 'One professor patrols the maze. Collect a then b in that exact order!',
+    counts: {a:7, b:7},
+    ng: 1,
+    gs: 0.044,   // ← ghost speed for level 1
+  },
+  {
+    title: 'accept "abab"',
+    formula: ['a','b','a','b'],
+    states: [q[0],q[1],q[2],q[3],q[4]],
+    accept: [4],
+    trans: [{f:0,s:'a',t:1},{f:1,s:'b',t:2},{f:2,s:'a',t:3},{f:3,s:'b',t:4}],
+    desc: 'Four transitions: a, b, a, b. Two professors are hunting you now!',
+    counts: {a:8, b:8},
+    ng: 2,
+    gs: 0.052,   // ← ghost speed for level 2
+  },
+  {
+    title: 'accept "0110"',
+    formula: ['0','1','1','0'],
+    states: [q[0],q[1],q[2],q[3],q[4]],
+    accept: [4],
+    trans: [{f:0,s:'0',t:1},{f:1,s:'1',t:2},{f:2,s:'1',t:3},{f:3,s:'0',t:4}],
+    desc: 'Binary alphabet! Collect 0, 1, 1, 0. Three professors, increasing speed!',
+    counts: {'0':8, '1':8},
+    ng: 3,
+    gs: 0.057,   // ← ghost speed for level 3
+  },
+  {
+    title: 'accept "aabba"',
+    formula: ['a','a','b','b','a'],
+    states: [q[0],q[1],q[2],q[3],q[4],q[5]],
+    accept: [5],
+    trans: [{f:0,s:'a',t:1},{f:1,s:'a',t:2},{f:2,s:'b',t:3},{f:3,s:'b',t:4},{f:4,s:'a',t:5}],
+    desc: 'Five transitions: a, a, b, b, a. Watch those repeating symbols!',
+    counts: {a:9, b:9},
+    ng: 3,
+    gs: 0.063,   // ← ghost speed for level 4
+  },
+  {
+    title: 'accept "aab"',
+    formula: ['a','a','b'],
+    states: [q[0],q[1],q[2],q[3]],
+    accept: [3],
+    trans: [{f:0,s:'a',t:1},{f:1,s:'a',t:2},{f:2,s:'b',t:3}],
+    desc: 'Short string but professors are noticeably faster. Every reset hurts!',
+    counts: {a:9, b:9},
+    ng: 3,
+    gs: 0.069,   // ← ghost speed for level 5
+  },
+  {
+    title: 'accept "01011"',
+    formula: ['0','1','0','1','1'],
+    states: [q[0],q[1],q[2],q[3],q[4],q[5]],
+    accept: [5],
+    trans: [{f:0,s:'0',t:1},{f:1,s:'1',t:2},{f:2,s:'0',t:3},{f:3,s:'1',t:4},{f:4,s:'1',t:5}],
+    desc: '5-step binary with tricky repeating 1s at the end. Max professors!',
+    counts: {'0':8, '1':9},
+    ng: 3,
+    gs: 0.074,   // ← ghost speed for level 6
+  },
+  {
+    title: 'accept "ababab"',
+    formula: ['a','b','a','b','a','b'],
+    states: [q[0],q[1],q[2],q[3],q[4],q[5],q[6]],
+    accept: [6],
+    trans: [{f:0,s:'a',t:1},{f:1,s:'b',t:2},{f:2,s:'a',t:3},{f:3,s:'b',t:4},{f:4,s:'a',t:5},{f:5,s:'b',t:6}],
+    desc: "Six alternating transitions. Any wrong symbol and you're back to q₀!",
+    counts: {a:9, b:9},
+    ng: 3,
+    gs: 0.079,   // ← ghost speed for level 7
+  },
+  {
+    title: 'accept "aabbba"',
+    formula: ['a','a','b','b','b','a'],
+    states: [q[0],q[1],q[2],q[3],q[4],q[5],q[6]],
+    accept: [6],
+    trans: [{f:0,s:'a',t:1},{f:1,s:'a',t:2},{f:2,s:'b',t:3},{f:3,s:'b',t:4},{f:4,s:'b',t:5},{f:5,s:'a',t:6}],
+    desc: 'The final challenge. Six transitions, max speed. Master of automata!',
+    counts: {a:9, b:9},
+    ng: 3,
+    gs: 0.089,   // ← ghost speed for level 8
+  },
+];
+
+
+// ─── SYMBOL TILE COLOURS ──────────────────────────────────────────
+// Each symbol letter/digit maps to a { bg, br (border), tx (text) } colour set.
+const SC = {
+  a:  {bg:'#AFA9EC', br:'#534AB7', tx:'#26215C'},
+  b:  {bg:'#5DCAA5', br:'#0F6E56', tx:'#04342C'},
+  '0':{bg:'#85B7EB', br:'#185FA5', tx:'#042C53'},
+  '1':{bg:'#97C459', br:'#3B6D11', tx:'#173404'},
+};
+
+
+// ─── PROFESSOR GHOST COLOURS ──────────────────────────────────────
+// Up to 3 professors; each has a distinct colour scheme.
+const GC = [
+  {body:'#E24B4A', gown:'#A32D2D', eye:'#fff'},  // Prof. 0 — red
+  {body:'#378ADD', gown:'#185FA5', eye:'#fff'},  // Prof. 1 — blue
+  {body:'#EF9F27', gown:'#BA7517', eye:'#fff'},  // Prof. 2 — amber
+];
+
+
+// ─── GLOBAL GAME STATE ────────────────────────────────────────────
+let G = {
+  st:    'intro',  // game state: 'intro' | 'playing' | 'paused'
+  lv:    0,        // current level index into LVS[]
+  sc:    0,        // total score
+  lives: 3,        // lives remaining
+  fi:    0,        // formula index — how many symbols collected so far this run
+  maze:  null,     // live copy of MB (tiles get mutated, e.g. 3→2 when ε eaten)
+  syms:  [],       // array of symbol tile objects { r, c, sym, taken }
+  gh:    [],       // array of ghost objects
+  pl:    null,     // player object
+  pw:    0,        // power-pellet timer (frames remaining; >0 = professors scared)
+  rt:    0,        // reject timer (frames of flashing after a wrong symbol)
+  raf:   null,     // requestAnimationFrame handle
+};
+
+
+// ─── AUDIO ENGINE ─────────────────────────────────────────────────
+let AC = null;    // AudioContext (created lazily on first sound)
+let muted = false;
+
+// Lazily create AudioContext (browsers require a user gesture first)
+function getAC() {
+  if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)();
+  return AC;
+}
+
+// Play a single oscillator tone
+// f=frequency, w=waveform, t=startTime, d=duration, v=volume
+function tone(f, w, t, d, v = 0.18) {
+  if (muted) return;
+  try {
+    const a = getAC(), o = a.createOscillator(), g = a.createGain();
+    o.connect(g); g.connect(a.destination);
+    o.type = w; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(v, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    o.start(t); o.stop(t + d + 0.05);
+  } catch(e) {}
+}
+
+// Named sound effects — each composes one or more tones
+function snd(k) {
+  if (muted) return;
+  try {
+    const a = getAC(), n = a.currentTime;
+    if (k === 'dot')  { tone(880,'sine',n,0.07,0.15); }
+    if (k === 'wrong'){ tone(220,'sawtooth',n,0.1,0.2); tone(150,'sawtooth',n+0.1,0.13,0.17); }
+    if (k === 'pow')  { [440,660,880].forEach((f,i) => tone(f,'sine',n+i*0.07,0.09,0.18)); }
+    if (k === 'eat')  { tone(600,'square',n,0.07,0.14); tone(300,'square',n+0.07,0.07,0.11); }
+    if (k === 'die')  { [430,370,310,250,190].forEach((f,i) => tone(f,'sawtooth',n+i*0.08,0.09,0.18)); }
+    if (k === 'win')  { [523,659,784,1047].forEach((f,i) => tone(f,'sine',n+i*0.1,0.17,0.2)); }
+    if (k === 'over') { [280,240,200,165,130].forEach((f,i) => tone(f,'sawtooth',n+i*0.1,0.13,0.19)); }
+  } catch(e) {}
+}
+
+function toggleMute() {
+  muted = !muted;
+  const b = document.getElementById('mb');
+  b.style.opacity = muted ? '0.35' : '1';
+  b.style.textDecoration = muted ? 'line-through' : 'none';
+}
+
+
+// ─── HIGH SCORE STORAGE ───────────────────────────────────────────
+// Saves to persistent key-value storage (survives page refresh).
+async function saveHS(s, l) {
+  try {
+    let a = [];
+    try { const r = await window.storage.get('dpa3_hs'); if (r && r.value) a = JSON.parse(r.value); } catch(e) {}
+    a.push({s, l, d: new Date().toLocaleDateString()});
+    a.sort((x, y) => y.s - x.s);
+    a = a.slice(0, 8);  // keep top 8
+    await window.storage.set('dpa3_hs', JSON.stringify(a));
+    return a;
+  } catch(e) { return []; }
+}
+
+async function loadHS() {
+  try { const r = await window.storage.get('dpa3_hs'); return r && r.value ? JSON.parse(r.value) : []; }
+  catch(e) { return []; }
+}
+
+// Render high score rows inside the overlay
+function renderHS(sc) {
+  const b = document.getElementById('hs'), r = document.getElementById('hsr');
+  if (!sc || !sc.length) { b.style.display = 'none'; return; }
+  b.style.display = 'block'; r.innerHTML = '';
+  sc.slice(0, 6).forEach((s, i) => {
+    const d = document.createElement('div'); d.className = 'hr';
+    d.innerHTML = `<span class="i">#${i+1}</span><span class="s">${s.s} pts</span><span class="l">Lv ${s.l}</span><span class="d">${s.d}</span>`;
+    r.appendChild(d);
+  });
+}
+
+
+// ─── UTILITY ──────────────────────────────────────────────────────
+// Fisher-Yates shuffle (randomise symbol tile placement)
+function shuf(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+}
+
+// Returns true if column c, row r is walkable.
+// fp=true means the player can't enter ghost-house tiles (value 4).
+// Ghosts are allowed in ghost-house tiles when fp=false.
+function wk(c, r, fp) {
+  if (r < 0 || r >= R) return false;
+  const cc = ((c % C) + C) % C;   // wrap horizontally (tunnel effect)
+  const v = G.maze[r][cc];
+  if (v === 1) return false;        // wall
+  if (fp && v === 4) return false;  // ghost-house restricted for player
+  return true;
+}
+
+
+// ─── LEVEL INITIALISATION ─────────────────────────────────────────
+// Called when the player clicks "Start level N".
+function startLv() {
+  const lv = LVS[G.lv];
+  G.st = 'playing'; G.fi = 0; G.pw = 0; G.rt = 0;
+
+  // Fresh maze copy so ε pellets (3→2) reset each level
+  G.maze = MB.map(r => [...r]);
+  G.syms = [];
+
+  // Collect valid symbol tile positions (avoid ghost house and tunnels)
+  const cands = [];
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    const v = MB[r][c];
+    if (v === 1 || v === 4 || v === 3) continue;           // skip walls, house, pellets
+    if (r >= 6 && r <= 9 && c >= 8 && c <= 12) continue;  // skip ghost house area
+    if (r === 8) continue;                                  // skip tunnel row
+    cands.push([r, c]);
+  }
+  shuf(cands);
+  let idx = 0;
+  for (const [type, cnt] of Object.entries(lv.counts))
+    for (let k = 0; k < cnt && idx < cands.length; k++, idx++)
+      G.syms.push({r: cands[idx][0], c: cands[idx][1], sym: type, taken: false});
+
+  // ── PLAYER SETUP ──────────────────────────────────────────────
+  // gx/gy   = current grid tile (where the sprite is drawn from)
+  // tx/ty   = target tile (where it's heading)
+  // prog    = 0..1 interpolation between gx/gy and tx/ty
+  // dx/dy   = current movement direction
+  // ndx/ndy = queued next direction (set by keyboard/d-pad)
+  // spd     = ★ PAC-MAN SPEED — fraction of a tile crossed per frame
+  //           0.08 = slow  |  0.14 = normal  |  0.20 = fast  |  0.28 = very fast
+  // mo/md   = mouth open amount and direction (for chomping animation)
+  G.pl = {
+    gx: 10, gy: 17,      // starting tile (centre of bottom section)
+    tx: 10, ty: 17,
+    prog: 1,
+    dx: 0, dy: 0,
+    ndx: 0, ndy: -1,     // initially "want to go up"
+    spd: 0.097,           // ← FUTURE RYAN CHANGE PAC-MAN SPEED HERE
+    mo: 0.2, md: 1,
+  };
+
+  // ── GHOST SETUP ───────────────────────────────────────────────
+  // spd  = ghost speed (comes from lv.gs — see LVS array above)
+  // mode = 'house' (waiting) → 'exit' (leaving house) → 'chase' (hunting player)
+  // exT  = frames to wait in house before leaving; staggered per ghost
+  G.gh = [];
+  for (let i = 0; i < lv.ng; i++)
+    G.gh.push({
+      gx: 10, gy: 7, tx: 10, ty: 7,
+      prog: 1, dx: 0, dy: 0,
+      spd: lv.gs,          // ← ghost speed set per level in LVS
+      mode: 'house',
+      exT: 90 + i * 160,   // ghost 0 leaves at 90 frames, ghost 1 at 250, etc.
+      ...GC[i],            // spread in body/gown/eye colours
+    });
+
+  hideOL(); rHUD(); rFml(); rDFA();
+  if (!G.raf) G.raf = requestAnimationFrame(loop);
+}
+
+
+// ─── PLAYER MOVEMENT UPDATE (called every frame) ──────────────────
+function updPl() {
+  const p = G.pl;
+
+  // Animate the chomping mouth
+  p.mo += 0.07 * p.md;
+  if (p.mo > 0.44) p.md = -1;
+  if (p.mo < 0.02) p.md =  1;
+
+  if (p.prog < 1) {
+    // Still sliding toward target tile — advance progress
+    p.prog = Math.min(1, p.prog + p.spd);
+    if (p.prog >= 1) {
+      // Arrived at target tile
+      p.gx = ((p.tx % C) + C) % C;
+      p.gy = p.ty;
+      onArv();  // check for symbol pickup / pellet
+    }
+    return;
+  }
+
+  // Try to turn in the queued direction first (buffered input)
+  let mv = false;
+  if (p.ndx || p.ndy) {
+    const nc = p.gx + p.ndx, nr = p.gy + p.ndy;
+    if (wk(nc, nr, true)) {
+      p.dx = p.ndx; p.dy = p.ndy;
+      p.tx = nc; p.ty = nr;
+      p.prog = 0; mv = true;
+    }
+  }
+  // Otherwise continue in current direction
+  if (!mv && (p.dx || p.dy)) {
+    const nc = p.gx + p.dx, nr = p.gy + p.dy;
+    if (wk(nc, nr, true)) { p.tx = nc; p.ty = nr; p.prog = 0; }
+  }
+}
+
+
+// ─── ARRIVAL HANDLER ──────────────────────────────────────────────
+// Called when Pac-Man fully reaches a new tile.
+function onArv() {
+  const p = G.pl, r = p.gy, c = p.gx, lv = LVS[G.lv];
+
+  // Power pellet (ε) — scare all professors for ~6 seconds
+  if (G.maze[r][c] === 3) {
+    G.maze[r][c] = 2;   // consume it (3 → blank)
+    G.pw = 400;          // 400 frames ≈ 6.7 seconds at 60fps
+    G.sc += 20;
+    snd('pow'); rHUD();
+    return;
+  }
+
+  // Check for a symbol tile at this position
+  const si = G.syms.findIndex(s => !s.taken && s.r === r && s.c === c);
+  if (si < 0) return;
+
+  const sym = G.syms[si];
+  if (sym.sym === lv.formula[G.fi]) {
+    // Correct symbol — advance along the DFA
+    sym.taken = true; G.fi++; G.sc += 10; snd('dot');
+    if (G.fi >= lv.formula.length) {
+      // All symbols collected in order — level complete!
+      G.sc += 150 + G.lives * 30;  // bonus for remaining lives
+      lvDone();
+      return;
+    }
+  } else {
+    // Wrong symbol — DFA rejection. Reset formula progress.
+    G.rt = 55;                        // flash for 55 frames
+    G.fi = 0;                         // back to q₀
+    G.syms.forEach(s => s.taken = false);  // restore all taken symbols
+    snd('wrong');
+  }
+  rFml(); rDFA(); rHUD();
+}
+
+
+// ─── GHOST MOVEMENT UPDATE (called every frame per ghost) ─────────
+const DIRS = [{dx:0,dy:-1},{dx:0,dy:1},{dx:-1,dy:0},{dx:1,dy:0}];
+
+function updGh(gh) {
+  // Phase 1: waiting in ghost house
+  if (gh.mode === 'house') {
+    if (--gh.exT <= 0) { gh.mode = 'exit'; gh.dx = 0; gh.dy = -1; }
+    return;
+  }
+
+  // Slide toward target tile
+  if (gh.prog < 1) {
+    gh.prog = Math.min(1, gh.prog + gh.spd);
+    if (gh.prog >= 1) {
+      gh.gx = ((gh.tx % C) + C) % C;
+      gh.gy = gh.ty;
+      if (gh.mode === 'exit' && gh.gy <= 4) gh.mode = 'chase';  // out of house
+    }
+    return;
+  }
+
+  // Phase 2: exiting house (move straight up until above row 4)
+  if (gh.mode === 'exit') {
+    const nr = gh.gy - 1;
+    if (nr >= 0 && G.maze[nr][gh.gx] !== 1) { gh.tx = gh.gx; gh.ty = nr; gh.prog = 0; }
+    return;
+  }
+
+  // Phase 3: chase / scatter
+  // Build list of valid moves (can't reverse, can't go through walls or house)
+  const vd = DIRS.filter(d => {
+    if (d.dx === -gh.dx && d.dy === -gh.dy) return false;  // no U-turns
+    const nc = ((gh.gx + d.dx) % C + C) % C, nr = gh.gy + d.dy;
+    if (!wk(gh.gx + d.dx, nr, false)) return false;
+    if (nr >= 0 && nr < R && G.maze[nr][nc] === 4) return false;  // stay out of house
+    return true;
+  });
+
+  if (!vd.length) {
+    // Dead end — reverse
+    gh.dx = -gh.dx; gh.dy = -gh.dy;
+    gh.tx = gh.gx + gh.dx; gh.ty = gh.gy + gh.dy;
+    gh.prog = 0; return;
+  }
+
+  let ch;
+  if (G.pw > 0) {
+    // Scared: move randomly (flee-ish)
+    ch = vd[Math.floor(Math.random() * vd.length)];
+  } else {
+    // Chase: pick direction that minimises Manhattan distance to player
+    const px = G.pl.gx, py = G.pl.gy;
+    ch = vd.reduce((b, d) => {
+      const nc = ((gh.gx+d.dx)%C+C)%C, nr = gh.gy+d.dy;
+      const nb = ((gh.gx+b.dx)%C+C)%C, nrb = gh.gy+b.dy;
+      return (Math.abs(nc-px)+Math.abs(nr-py)) < (Math.abs(nb-px)+Math.abs(nrb-py)) ? d : b;
+    });
+  }
+  gh.dx = ch.dx; gh.dy = ch.dy;
+  gh.tx = gh.gx + ch.dx; gh.ty = gh.gy + ch.dy;
+  gh.prog = 0;
+}
+
+
+// ─── COLLISION DETECTION ──────────────────────────────────────────
+// Uses interpolated pixel positions for smooth mid-tile collisions.
+function chkColl() {
+  if (G.rt > 10) return;  // brief grace period after a wrong-symbol flash
+  const p = G.pl;
+  const px = p.gx + p.prog * (p.tx - p.gx);
+  const py = p.gy + p.prog * (p.ty - p.gy);
+
+  for (const gh of G.gh) {
+    if (gh.mode === 'house' || gh.mode === 'exit') continue;
+    const gx = gh.gx + gh.prog * (gh.tx - gh.gx);
+    const gy = gh.gy + gh.prog * (gh.ty - gh.gy);
+    if (Math.abs(px - gx) < 0.65 && Math.abs(py - gy) < 0.65) {
+      if (G.pw > 0) {
+        // Player has power — eat the ghost, send it back to house
+        gh.mode = 'house'; gh.gx = 10; gh.gy = 7; gh.tx = 10; gh.ty = 7;
+        gh.prog = 1; gh.exT = 240;
+        G.sc += 200; snd('eat'); rHUD();
+      } else {
+        die();
+      }
+      return;
+    }
+  }
+}
+
+
+// ─── LIFE LOSS ────────────────────────────────────────────────────
+function die() {
+  G.lives--; snd('die'); rHUD();
+  if (G.lives <= 0) { gameOver(); return; }
+
+  // Reset positions but keep score and level
+  G.fi = 0; G.syms.forEach(s => s.taken = false);
+  G.maze = MB.map(r => [...r]);
+  const p = G.pl;
+  p.gx = 10; p.gy = 17; p.tx = 10; p.ty = 17;
+  p.prog = 1; p.dx = 0; p.dy = 0; p.ndx = 0; p.ndy = -1;
+  G.gh.forEach((gh, i) => {
+    gh.gx = 10; gh.gy = 7; gh.tx = 10; gh.ty = 7;
+    gh.prog = 1; gh.mode = 'house'; gh.exT = 90 + i * 160;
+    gh.dx = 0; gh.dy = 0;
+  });
+  G.pw = 0; G.rt = 75;  // brief invincibility flash
+  rFml(); rDFA();
+}
+
+
+// ─── LEVEL COMPLETE ───────────────────────────────────────────────
+async function lvDone() {
+  G.st = 'paused'; cancelAnimationFrame(G.raf); G.raf = null; snd('win');
+  if (G.lv + 1 >= LVS.length) {
+    const hs = await saveHS(G.sc, G.lv + 1);
+    showOL('🎓 All 8 levels complete!',
+      `Final score: ${G.sc}. You traced every DFA run perfectly!`,
+      null, 'Play again', () => { G.lv = 0; G.sc = 0; G.lives = 3; doIntro(); }, hs);
+  } else {
+    G.lv++;
+    showOL(`Level ${G.lv} done! +${150 + G.lives * 30} pts`,
+      LVS[G.lv].desc, LVS[G.lv], `Start level ${G.lv + 1}`, () => doIntro());
+  }
+}
+
+
+// ─── GAME OVER ────────────────────────────────────────────────────
+async function gameOver() {
+  G.st = 'paused'; cancelAnimationFrame(G.raf); G.raf = null; snd('over');
+  const hs = await saveHS(G.sc, G.lv + 1);
+  showOL('Game over',
+    `Score: ${G.sc}. Dead state reached — the DFA rejects the string!`,
+    null, 'Try again', () => { G.lives = 3; G.sc = 0; G.lv = 0; doIntro(); }, hs);
+}
+
+
+// ─── INTRO / BETWEEN-LEVEL OVERLAY ────────────────────────────────
+async function doIntro() {
+  rHUD(); rFml(); rDFA();
+  const hs = await loadHS();
+  showOL(
+    `Level ${G.lv + 1} — DFA: ${LVS[G.lv].title}`,
+    LVS[G.lv].desc, LVS[G.lv],
+    `Start level ${G.lv + 1}`, () => startLv(), hs
+  );
+}
+
+function showOL(title, msg, lv, btn, cb, hs) {
+  document.getElementById('ot').textContent = title;
+  document.getElementById('om').textContent = msg;
+  document.getElementById('ob').textContent = btn;
+  document.getElementById('ob').onclick = cb;
+  const pv = document.getElementById('pv'); pv.innerHTML = '';
+  if (lv) {
+    pv.style.display = 'flex';
+    lv.states.forEach((st, i) => {
+      const n = document.createElement('span');
+      n.className = 'dn' + (lv.accept.includes(i) ? ' acc' : '');
+      n.textContent = st; pv.appendChild(n);
+      if (i < lv.states.length - 1) {
+        const tr = lv.trans.find(t => t.f === i);
+        const a = document.createElement('span');
+        a.className = 'da'; a.textContent = (tr ? '→' + tr.s : '→') + '→';
+        pv.appendChild(a);
+      }
+    });
+  } else { pv.style.display = 'none'; }
+  renderHS(hs || null);
+  document.getElementById('ol').style.display = 'flex';
+}
+
+function hideOL() { document.getElementById('ol').style.display = 'none'; }
+
+
+// ─── HUD & UI RENDERERS ───────────────────────────────────────────
+function rHUD() {
+  document.getElementById('lv').textContent = G.lv + 1;
+  document.getElementById('sc').textContent = 'Score: ' + G.sc;
+  document.getElementById('li').textContent = ('♟ ').repeat(Math.max(0, G.lives)).trim() || '—';
+}
+
+// Render the formula bar (symbol pills above the canvas)
+function rFml() {
+  const lv = LVS[G.lv], el = document.getElementById('fc');
+  el.innerHTML = '';
+  lv.formula.forEach((s, i) => {
+    const d = document.createElement('div');
+    d.className = 'fc' +
+      (i < G.fi  ? ' done'   : '') +  // already collected
+      (i === G.fi ? ' active' : '') +  // next to collect
+      (G.rt > 0   ? ' rej'    : '');   // flashing red on wrong symbol
+    d.textContent = s; el.appendChild(d);
+  });
+}
+
+// Render the DFA state strip (q0 → q1 → q2…)
+function rDFA() {
+  const lv = LVS[G.lv], el = document.getElementById('dn');
+  el.innerHTML = '';
+  lv.states.forEach((st, i) => {
+    const n = document.createElement('span');
+    n.className = 'dn' + (i === G.fi ? ' cur' : '') + (lv.accept.includes(i) ? ' acc' : '');
+    n.textContent = st; el.appendChild(n);
+    if (i < lv.states.length - 1) {
+      const tr = lv.trans.find(t => t.f === i);
+      const a = document.createElement('span');
+      a.className = 'da'; a.textContent = (tr ? '→' + tr.s : '→') + '→';
+      el.appendChild(a);
+    }
+  });
+}
+
+
+// ─── INPUT HANDLING ───────────────────────────────────────────────
+// qd() queues a direction; it's consumed in updPl() on the next tile arrival
+function qd(dx, dy) {
+  if (G.st === 'playing') { G.pl.ndx = dx; G.pl.ndy = dy; }
+}
+function te(e, dx, dy) { e.preventDefault(); qd(dx, dy); }
+
+document.addEventListener('keydown', e => {
+  const M = {
+    ArrowUp:[0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0],
+    w:[0,-1], s:[0,1], a:[-1,0], d:[1,0],
+    W:[0,-1], S:[0,1], A:[-1,0], D:[1,0],
+  };
+  const dir = M[e.key];
+  if (dir && G.st === 'playing') { e.preventDefault(); qd(dir[0], dir[1]); }
+});
+
+// Swipe support for mobile
+let ts = null;
+cv.addEventListener('touchstart', e => { ts = {x: e.touches[0].clientX, y: e.touches[0].clientY}; e.preventDefault(); }, {passive: false});
+cv.addEventListener('touchend',   e => {
+  if (!ts || G.st !== 'playing') return;
+  const dx = e.changedTouches[0].clientX - ts.x, dy = e.changedTouches[0].clientY - ts.y;
+  if (Math.abs(dx) > 12 || Math.abs(dy) > 12)
+    Math.abs(dx) > Math.abs(dy) ? qd(dx > 0 ? 1 : -1, 0) : qd(0, dy > 0 ? 1 : -1);
+  ts = null; e.preventDefault();
+}, {passive: false});
+
+
+// ─── DRAW CONSTANTS ───────────────────────────────────────────────
+const BG  = '#050C18';   // background (deep navy)
+const WC  = '#0A1630';   // wall fill
+const WB  = '#1E3A6E';   // wall border highlight
+const DOT = '#EF9F27';   // path dot colour
+
+
+// ─── SPRITE: PAC-MAN ──────────────────────────────────────────────
+// Draws the classic chomping circle facing its direction of travel.
+// flash = true while the reject timer is running (turns red)
+function drawPacman(x, y, r, dx, dy, mouth, flash) {
+  // Rotate the mouth opening to face the direction of movement
+  let ang = 0;
+  if (dx ===  1) ang = 0;
+  if (dx === -1) ang = Math.PI;
+  if (dy ===  1) ang = Math.PI / 2;
+  if (dy === -1) ang = -Math.PI / 2;
+
+  const mo = mouth * Math.PI;
+  cx.fillStyle = flash ? '#E24B4A' : '#FAE01A';
+  cx.beginPath();
+  cx.moveTo(x, y);
+  cx.arc(x, y, r, ang + mo, ang + 2 * Math.PI - mo);
+  cx.closePath(); cx.fill();
+  cx.strokeStyle = '#D4B800'; cx.lineWidth = 0.8; cx.stroke();
+
+  // Eye — offset slightly toward direction of travel
+  const ex = x + Math.cos(ang - 0.85) * r * 0.45;
+  const ey = y + Math.sin(ang - 0.85) * r * 0.45;
+  cx.fillStyle = '#111'; cx.beginPath(); cx.arc(ex, ey, r * 0.18, 0, 2 * Math.PI); cx.fill();
+}
+
+
+// ─── SPRITE: PROFESSOR GHOST ──────────────────────────────────────
+// Draws a ghost body with an academic mortarboard cap and round glasses.
+// When scared (power pellet active) it turns blue and shows a worried face.
+// When the power is about to expire it flashes white as a warning.
+function drawProf(x, y, col, gown, eyeCol, dx, dy, scared, scareFl) {
+  const r = 10, by = y + r * 0.65, bw = 6;
+  const fc = scared ? (scareFl ? '#fff' : '#534AB7') : col;
+
+  // Ghost body — flat top arc + wavy bottom skirt
+  cx.fillStyle = fc;
+  cx.beginPath();
+  cx.arc(x, y, r, Math.PI, 0);                         // rounded top
+  cx.lineTo(x + r, by);
+  cx.arc(x + r - bw/2, by, bw/2, 0, Math.PI);          // right skirt bump
+  cx.arc(x,           by, bw/2, 0, Math.PI);            // centre skirt bump
+  cx.arc(x - r + bw/2, by, bw/2, 0, Math.PI);          // left skirt bump
+  cx.lineTo(x - r, y);
+  cx.closePath(); cx.fill();
+  cx.strokeStyle = scared ? '#3C3489' : '#0008'; cx.lineWidth = 0.8; cx.stroke();
+
+  if (!scared) {
+    // Gown collar band (darker horizontal stripe across chest)
+    cx.fillStyle = gown;
+    cx.fillRect(x - r, y + r * 0.15, r * 2, r * 0.35);
+
+    // Mortarboard cap — curved base + flat square top
+    cx.fillStyle = gown;
+    cx.beginPath();
+    cx.arc(x, y, r + 0.5, Math.PI * 1.1, Math.PI * 1.9);
+    cx.arc(x, y, r * 0.7,  Math.PI * 1.9, Math.PI * 1.1, true);
+    cx.closePath(); cx.fill();
+
+    cx.fillStyle = gown;
+    cx.beginPath();
+    cx.moveTo(x - r * 0.9, y - r * 0.2);
+    cx.lineTo(x + r * 0.9, y - r * 0.2);
+    cx.lineTo(x + r * 0.75, y - r * 0.85);
+    cx.lineTo(x - r * 0.75, y - r * 0.85);
+    cx.closePath(); cx.fill();
+
+    // Cap button (small square at top centre)
+    cx.fillStyle = gown;
+    cx.fillRect(x - 3, y - r * 0.86, 6, 6);
+
+    // Gold tassel
+    cx.fillStyle = '#FFD700';
+    cx.beginPath();
+    cx.moveTo(x, y - r * 0.85);
+    cx.lineTo(x + 8, y - r * 1.35);
+    cx.lineTo(x - 8, y - r * 1.35);
+    cx.closePath(); cx.fill();
+
+    // Round glasses (two circles + nose bridge)
+    for (const ex of [x - 3.5, x + 3.5]) {
+      cx.strokeStyle = '#111'; cx.lineWidth = 1.2;
+      cx.beginPath(); cx.arc(ex, y - 1.5, 2.5, 0, 2 * Math.PI); cx.stroke();
+    }
+    cx.strokeStyle = '#111'; cx.lineWidth = 0.8;
+    cx.beginPath(); cx.moveTo(x - 1, y - 1.5); cx.lineTo(x + 1, y - 1.5); cx.stroke();
+
+    // Pupils — shift in direction of movement so they appear to look ahead
+    for (const ex of [x - 3.5, x + 3.5]) {
+      cx.fillStyle = '#111';
+      cx.beginPath();
+      cx.arc(ex + dx * 1.2, y - 1.5 + dy * 1.2, 1.2, 0, 2 * Math.PI);
+      cx.fill();
+    }
+  } else {
+    // Scared face: white dot eyes + wavy worried mouth
+    cx.fillStyle = 'rgba(255,255,255,0.5)';
+    for (const ex of [x - 3, x + 3]) {
+      cx.beginPath(); cx.arc(ex, y, 2, 0, 2 * Math.PI); cx.fill();
+    }
+    cx.strokeStyle = 'rgba(255,255,255,0.4)'; cx.lineWidth = 1;
+    cx.beginPath();
+    cx.moveTo(x - 5, y + 4);
+    cx.quadraticCurveTo(x - 2, y + 2, x, y + 4);
+    cx.quadraticCurveTo(x + 2, y + 2, x + 5, y + 4);
+    cx.stroke();
+  }
+}
+
+
+// ─── MAIN DRAW FUNCTION ───────────────────────────────────────────
+// Called every frame. Renders maze → symbols → Pac-Man → ghosts.
+function draw() {
+  if (!G.maze) return;
+  cx.fillStyle = BG; cx.fillRect(0, 0, 460, 460);
+
+  // ── Maze tiles ────────────────────────────────────────────────
+  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
+    const v = G.maze[r][c], x = c * T, y = r * T;
+    if (v === 1) {
+      // Wall tile
+      cx.fillStyle = WC; cx.fillRect(x, y, T, T);
+      cx.strokeStyle = WB; cx.lineWidth = 0.5; cx.strokeRect(x + 1.5, y + 1.5, T - 3, T - 3);
+    } else if (v === 4) {
+      // Ghost house interior
+      cx.fillStyle = '#0B1830'; cx.fillRect(x, y, T, T);
+      cx.strokeStyle = '#264B7A'; cx.lineWidth = 0.5; cx.strokeRect(x + 1, y + 1, T - 2, T - 2);
+    } else if (v === 0) {
+      // Open path — draw a dot only if there's no symbol tile here
+      if (!G.syms.some(s => !s.taken && s.r === r && s.c === c)) {
+        cx.fillStyle = DOT; cx.beginPath(); cx.arc(x + T/2, y + T/2, 2.2, 0, 2 * Math.PI); cx.fill();
+      }
+    } else if (v === 3) {
+      // ε power pellet — pulsing orange circle
+      const pw = 0.5 + 0.5 * Math.sin(Date.now() * 0.005), pr = 5.5 + pw * 2.5;
+      cx.fillStyle = '#F0997B'; cx.beginPath(); cx.arc(x + T/2, y + T/2, pr, 0, 2 * Math.PI); cx.fill();
+      cx.strokeStyle = '#993C1D'; cx.lineWidth = 1; cx.stroke();
+      cx.fillStyle = '#4A1B0C'; cx.font = 'bold 9px sans-serif';
+      cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillText('ε', x + T/2, y + T/2);
+    }
+  }
+
+  // Ghost house outline
+  cx.strokeStyle = '#2A5090'; cx.lineWidth = 1;
+  cx.strokeRect(8 * T + 1, 6 * T + 1, 5 * T - 2, 4 * T - 2);
+
+  // ── Symbol tiles ──────────────────────────────────────────────
+  const nxt = LVS[G.lv].formula[G.fi];  // the symbol we need next
+  for (const s of G.syms) {
+    if (s.taken) continue;
+    const x = s.c * T + T/2, y = s.r * T + T/2;
+    const isN = s.sym === nxt;           // is this the next required symbol?
+    const sc2 = SC[s.sym] || {bg:'#888', br:'#444', tx:'#111'};
+    const rad = isN ? 9 : 6.5;          // next symbol is drawn larger
+
+    if (isN) { cx.shadowColor = sc2.br; cx.shadowBlur = 6; }  // glow on target
+    cx.fillStyle = sc2.bg; cx.beginPath(); cx.arc(x, y, rad, 0, 2 * Math.PI); cx.fill();
+    cx.strokeStyle = sc2.br; cx.lineWidth = isN ? 1.8 : 0.8; cx.stroke();
+    cx.shadowBlur = 0;
+    cx.fillStyle = sc2.tx; cx.font = `bold ${isN ? 10 : 8}px sans-serif`;
+    cx.textAlign = 'center'; cx.textBaseline = 'middle';
+    cx.fillText(s.sym, x, y);
+  }
+
+  // ── Pac-Man ───────────────────────────────────────────────────
+  if (G.pl) {
+    const p = G.pl;
+    // Interpolate pixel position between current and target tile for smooth movement
+    const ix = (p.gx + p.prog * (p.tx - p.gx)) * T + T/2;
+    const iy = (p.gy + p.prog * (p.ty - p.gy)) * T + T/2;
+    const fl = G.rt > 0 && Math.floor(G.rt / 7) % 2 === 0;  // flash on reject
+    drawPacman(ix, iy, T * 0.44, p.dx, p.dy, p.mo, fl);
+  }
+
+  // ── Ghosts ────────────────────────────────────────────────────
+  for (const gh of G.gh) {
+    if (gh.mode === 'house') continue;  // don't draw while in house
+    const ix = (gh.gx + gh.prog * (gh.tx - gh.gx)) * T + T/2;
+    const iy = (gh.gy + gh.prog * (gh.ty - gh.gy)) * T + T/2;
+    const fr = G.pw > 0;                                 // is power pellet active?
+    const fl = fr && G.pw < 65 && Math.floor(G.pw / 8) % 2 === 0;  // flash when about to expire
+    drawProf(ix, iy, gh.body, gh.gown, gh.eye, gh.dx, gh.dy, fr, fl);
+  }
+}
+
+
+// ─── MAIN GAME LOOP ───────────────────────────────────────────────
+// Runs at ~60fps via requestAnimationFrame.
+function loop() {
+  G.raf = requestAnimationFrame(loop);
+  if (G.st !== 'playing') return;
+
+  // Count down timers
+  if (G.pw > 0) G.pw--;                               // power pellet countdown
+  if (G.rt > 0) { G.rt--; if (G.rt % 7 === 0) rFml(); }  // reject flash countdown
+
+  updPl();                  // move Pac-Man
+  G.gh.forEach(updGh);     // move each ghost
+  chkColl();                // check for Pac-Man ↔ ghost overlap
+  draw();                   // render everything
+}
+
+
+// ─── BOOT ─────────────────────────────────────────────────────────
+G.maze = MB.map(r => [...r]);
+draw();      // draw static maze before any interaction
+doIntro();   // show level 1 intro overlay
+
+</script>
